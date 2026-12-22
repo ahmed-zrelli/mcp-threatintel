@@ -1,13 +1,14 @@
 # Start the analyst console on this PC (split architecture): MCP server for Qwen,
 # feed poller (pushes intel to the agent), the dashboard and the AI responder (decides the
-# alerts the rules cannot handle), each in its own window. -LlmContext = llama-server -c.
+# alerts the rules cannot handle), each in its own window. -LlmContext = llama-server -c, -LlmPort = llama-server --port.
+# -LMStudio starts LM Studio's server (port 8081) and loads Qwen, instead of running llama-server yourself.
 # Nothing is installed or scheduled: close the windows to stop everything.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\windows\start-console.ps1
 #
 # Needs the console bundle copied from the server into .\console\
 #   scp -i <key> <user>@<server>:/etc/threatintel/console/* console\
-param([switch]$NoPoller, [switch]$DashboardOnly, [switch]$PollerOnly, [switch]$AIOnly, [switch]$NoAI, [int]$LlmContext = 8192)
+param([switch]$NoPoller, [switch]$DashboardOnly, [switch]$PollerOnly, [switch]$AIOnly, [switch]$NoAI, [int]$LlmContext = 8192, [int]$LlmPort = 8080, [switch]$LMStudio)
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $bundle = Join-Path $root "console"
@@ -23,6 +24,19 @@ $env:AGENT_CA = Join-Path $bundle "agent.crt"
 $env:ADMIN_TOKEN_FILE = Join-Path $bundle "admin.token"
 $env:AGENT_TOKEN = (Get-Content (Join-Path $bundle "agent.token") -Raw).Trim()
 $env:MCP_HOST = "127.0.0.1"
+if ($LMStudio) {
+    if ($LlmPort -eq 8080) { $LlmPort = 8081 }
+    $lms = "$env:USERPROFILE\.lmstudio\bin\lms.exe"
+    if (-not (Test-Path $lms)) { throw "LM Studio not found: install it and open it once" }
+    & $lms server start --port $LlmPort
+    if (-not ((& $lms ps | Out-String) -match '(?m)^local\s')) {
+        & $lms load qwen3.5-9b --identifier local -c $LlmContext --gpu 0.55 --parallel 1 -y
+    }
+}
+if ($LlmPort -ne 8080) {   # e.g. 8080 is taken by another program (Oracle XE uses it)
+    $env:WATCH_LLM_URL = "http://127.0.0.1:$LlmPort"
+    $env:CORS_ORIGINS = "http://localhost:$LlmPort,http://127.0.0.1:$LlmPort"
+}
 if (-not $env:DB_PATH) { $env:DB_PATH = Join-Path $root "data\threatintel.db" }
 
 $py = Join-Path $root ".venv\Scripts"

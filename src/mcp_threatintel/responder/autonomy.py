@@ -16,9 +16,9 @@ Guardrails enforced HERE, on the server, whatever the model says:
   * Only the actions created by the detection engine for THAT alert can be
     approved (targets come from deterministic feed matches, never from the
     model, so text injected in feeds cannot point it at an arbitrary target).
-  * Only the action types in AUTONOMY_ACTIONS (default: reversible ones -
-    block_ip, sinkhole_domain, quarantine_file). Others stay pending for a human.
-  * At most AUTONOMY_MAX_PER_HOUR autonomous approvals per hour.
+  * Only REVERSIBLE action types (block_ip, sinkhole_domain, quarantine_file,
+    block_feed_c2, lock_user). Irreversible ones (kill_process) always stay
+    pending for a human. There is no hourly cap.
   * Approval re-runs validation and the allowlist (ActionManager.approve).
   * Everything is audited as "qwen-autonomous" with the justification, and any
     executed action can be rolled back by the analyst.
@@ -26,9 +26,7 @@ Guardrails enforced HERE, on the server, whatever the model says:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-
-from .actions import ActionManager, TransitionError
+from .actions import REVERSIBLE, ActionManager, TransitionError
 from .config import ResponderConfig
 from .store import ResponderDB
 from .validators import ValidationError
@@ -45,22 +43,17 @@ class Autonomy:
 
     def status(self) -> dict:
         return {"enabled": self.config.autonomy, "mode": "ai" if self.config.autonomy else "approval",
-                "allowed_actions": list(self.config.autonomy_actions),
-                "max_per_hour": self.config.autonomy_max_per_hour,
-                "used_last_hour": self._used_last_hour()}
-
-    def _used_last_hour(self) -> int:
-        since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
-        return self.db.count_audit_since(ACTOR, "approved", since)
+                "allowed_actions": sorted(REVERSIBLE),
+                "human_only": ["kill_process"],
+                "note": "The AI executes reversible actions; irreversible ones always need a human."}
 
     def approve_request(self, action: dict) -> dict:
-        """An action the model asked for: executed now (validation, allowlist and the hourly limit apply)."""
+        """An action the model asked for: executed now if reversible (validation and allowlist apply);
+        irreversible actions always stay pending for a human."""
         if not self.config.autonomy or action.get("status") != "pending" or action.get("duplicate"):
             return action
-        if action["type"] != "rollback" and action["type"] not in self.config.autonomy_actions:
-            return {**action, "left_pending": f"{action['type']} is not in AUTONOMY_ACTIONS"}
-        if self._used_last_hour() >= self.config.autonomy_max_per_hour:
-            return {**action, "left_pending": "hourly AI limit reached (AUTONOMY_MAX_PER_HOUR)"}
+        if action["type"] != "rollback" and action["type"] not in REVERSIBLE:
+            return {**action, "left_pending": f"{action['type']} is irreversible: a human must approve it"}
         try:
             return self.manager.approve(action["id"], ACTOR)
         except TransitionError as e:
@@ -91,21 +84,16 @@ class Autonomy:
 
         executed, left = [], []
         if decision == "execute":
-            used = self._used_last_hour()
             for a in pending:
-                if a["type"] not in self.config.autonomy_actions:
+                if a["type"] not in REVERSIBLE:
                     left.append({"id": a["id"], "type": a["type"],
-                                 "reason": "not allowed in autonomous mode: needs a human"})
-                    continue
-                if used >= self.config.autonomy_max_per_hour:
-                    left.append({"id": a["id"], "type": a["type"], "reason": "hourly autonomous limit reached"})
+                                 "reason": "irreversible: only a human may approve it"})
                     continue
                 try:
                     res = self.manager.approve(a["id"], ACTOR)
                 except TransitionError as e:
                     left.append({"id": a["id"], "type": a["type"], "reason": str(e)})
                     continue
-                used += 1
                 entry = {"id": a["id"], "type": a["type"], "target": a["target"], "status": res["status"]}
                 if res["status"] == "rejected":
                     entry["reason"] = (res.get("result") or {}).get("error")

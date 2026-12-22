@@ -34,29 +34,38 @@ def test_off_by_default_only_records_a_recommendation(agent, backend):  # noqa: 
     assert backend.applied == []
 
 
-def test_execute_runs_every_action_of_the_alert_including_kill(agent, backend):  # noqa: F811
+def test_execute_runs_reversible_actions_but_leaves_kill_for_a_human(agent, backend):  # noqa: F811
     import subprocess
     import sys
 
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         alert, ids = make_alert(agent, [("kill_process", {"pid": proc.pid}), ("block_ip", {"ip": "45.1.2.3"})])
+        kid, bid = ids
         out = auto(agent).resolve(alert, "execute", "Process beacons to a confirmed Feodo C2.")
-        assert out["resolution"] == "executed" and out["left_for_human"] == []
-        assert sorted(h["type"] for h in out["handled"]) == ["block_ip", "kill_process"]
+        assert out["resolution"] == "partially_executed"
+        assert [h["type"] for h in out["handled"]] == ["block_ip"]
+        assert out["left_for_human"][0]["type"] == "kill_process"
+        assert "irreversible" in out["left_for_human"][0]["reason"]
         asyncio.run(agent.process_approved())
-        for i in ids:
-            assert agent.db.get_action(i)["status"] == "executed"
-            assert agent.db.get_action(i)["approved_by"] == "qwen-autonomous"
+        assert agent.db.get_action(bid)["status"] == "executed"
+        assert agent.db.get_action(kid)["status"] == "pending"   # the irreversible kill waits for a human
     finally:
         proc.kill()
 
 
-def test_autonomy_actions_still_limits_types(agent):  # noqa: F811
-    alert, ids = make_alert(agent, [("sinkhole_domain", {"domain": "evil.example"})])
-    out = auto(agent, autonomy_actions=("block_ip",)).resolve(alert, "execute", "Domain confirmed malicious.")
-    assert out["left_for_human"][0]["type"] == "sinkhole_domain"
-    assert agent.db.get_action(ids[0])["status"] == "pending"
+def test_model_cannot_execute_irreversible_actions(agent):  # noqa: F811
+    import subprocess
+    import sys
+
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        agent.config.autonomy = True
+        act = call(agent, "agent", "create_action", type="kill_process",
+                   params={"pid": proc.pid}, reason="beaconing")["data"]
+        assert act["status"] == "pending" and "irreversible" in act["left_pending"]
+    finally:
+        proc.kill()
 
 
 def test_model_requests_are_executed_at_once(agent, backend):  # noqa: F811
@@ -69,19 +78,16 @@ def test_model_requests_are_executed_at_once(agent, backend):  # noqa: F811
     assert rb["status"] == "approved"
     asyncio.run(agent.process_approved())
     assert agent.db.get_action(act["id"])["status"] == "rolled_back"
-    # validation and the allowlist still refuse, and the hourly limit leaves the rest pending
+    # validation and the allowlist still refuse
     assert call(agent, "agent", "create_action", type="block_ip", params={"ip": "8.8.8.8"},
                 reason="x")["data"]["status"] == "rejected"
-    agent.config.autonomy_max_per_hour = 0
-    left = call(agent, "agent", "create_action", type="block_ip", params={"ip": "45.1.2.9"}, reason="x")["data"]
-    assert left["status"] == "pending" and "hourly" in left["left_pending"]
 
 
 def test_ai_mode_is_forced_from_the_environment(monkeypatch):
     from mcp_threatintel.responder.config import ResponderConfig
     monkeypatch.setenv("AUTONOMY", "off")
     c = ResponderConfig.from_env()
-    assert c.autonomy is True and "kill_process" in c.autonomy_actions and "lock_user" in c.autonomy_actions
+    assert c.autonomy is True and not hasattr(c, "autonomy_max_per_hour")
 
 def test_only_the_alerts_own_actions_can_be_approved(agent):  # noqa: F811
     other = agent.manager.create("block_ip", {"ip": "45.1.2.4"}, "created by the model", "mcp-server")
@@ -100,17 +106,12 @@ def test_dismiss_and_escalate(agent):  # noqa: F811
     assert agent.db.get_action(ids2[0])["status"] == "pending"
 
 
-def test_hourly_limit_and_allowlist_recheck(agent):  # noqa: F811
+def test_allowlist_recheck_wins_after_execution(agent):  # noqa: F811
     a1, _ = make_alert(agent, [("block_ip", {"ip": "45.1.2.3"})])
-    a2, ids2 = make_alert(agent, [("block_ip", {"ip": "45.1.2.4"})])
-    au = auto(agent, autonomy_max_per_hour=1)
-    assert au.resolve(a1, "execute", "Confirmed C2 address.")["resolution"] == "executed"
-    out = au.resolve(a2, "execute", "Confirmed C2 address.")
-    assert out["left_for_human"][0]["reason"] == "hourly autonomous limit reached"
-    assert agent.db.get_action(ids2[0])["status"] == "pending"
+    assert auto(agent).resolve(a1, "execute", "Confirmed C2 address.")["resolution"] == "executed"
     a3, ids3 = make_alert(agent, [("block_ip", {"ip": "45.1.2.5"})])
     agent.allowlist.add("45.1.2.0/24", "cidr", "added after detection")
-    auto(agent, autonomy_max_per_hour=50).resolve(a3, "execute", "Confirmed C2 address.")
+    auto(agent).resolve(a3, "execute", "Confirmed C2 address.")
     assert agent.db.get_action(ids3[0])["status"] == "rejected"          # allowlist still wins
 
 

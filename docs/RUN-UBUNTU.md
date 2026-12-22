@@ -39,8 +39,7 @@ all-on-the-server containers.
 | `RESPONDER_DRY_RUN` | `true` = commands only logged; `false` = applied |
 | `ALLOWED_CLIENTS` | IPs allowed on the TLS channels (the analyst PC) |
 | `PROTECTED_USERS` | accounts `lock_user` never touches (root, the analyst) |
-| `AUTONOMY_ACTIONS` | action types the AI may execute (default: all) |
-| `AUTONOMY_MAX_PER_HOUR` | AI actions per hour (default 20) |
+| (AI execution) | the AI auto-runs **reversible** actions; irreversible ones (`kill_process`) always wait for a human — no env knob, no hourly cap |
 
 ## Use on the server itself (optional)
 

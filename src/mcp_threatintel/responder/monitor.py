@@ -46,6 +46,10 @@ def _proc_name(pid):
         return None
 
 
+CLOSING = (psutil.CONN_FIN_WAIT1, psutil.CONN_FIN_WAIT2, psutil.CONN_TIME_WAIT,
+           psutil.CONN_LAST_ACK, psutil.CONN_CLOSING)
+
+
 class _Ring:
     """key -> record, oldest evicted first, expired after KEEP_S."""
 
@@ -73,6 +77,17 @@ class ConnectionSampler:
         self.interval_s = interval_s
         self.seen = _Ring()
         self.on_new = on_new  # callback(record) for an endpoint not seen in the last hour
+        self.sockets = _Ring()  # every socket sampled, to recognize what is left of it once closed
+
+    @staticmethod
+    def _socket(conn) -> tuple:
+        return conn.raddr.ip, conn.raddr.port, conn.laddr.port if conn.laddr else None
+
+    def is_remnant(self, conn) -> bool:
+        """The closing remains of a connection already seen: no process owns it any more. A block_ip leaves
+        some behind for minutes; they are not a new attack. A socket first seen while closing is not one:
+        that is how a beacon shorter than one sample is caught."""
+        return not conn.pid and conn.status in CLOSING and self._socket(conn) in self.sockets.items
 
     def sample(self, now: float | None = None) -> None:
         now = now or time.time()
@@ -82,6 +97,10 @@ class ConnectionSampler:
             return
         for c in conns:
             if not c.raddr:
+                continue
+            remnant = self.is_remnant(c)
+            self.sockets.upsert(self._socket(c), now)
+            if remnant:
                 continue
             key = (c.raddr.ip, c.raddr.port, c.pid)
             old = self.seen.items.get(key)

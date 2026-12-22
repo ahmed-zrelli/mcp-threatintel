@@ -66,7 +66,6 @@ def test_ai_decides_and_the_analyst_can_cancel_or_roll_back(web, agent):  # noqa
     o = client.get("/api/overview").json()
     assert [a["id"] for a in o["pending"]] == [action_id]                   # waiting for the AI
     assert o["alerts"][0]["id"] == alert["id"] and o["status"]["decision"]["mode"] == "ai"
-    assert client.post(f"/api/actions/{action_id}/approve").status_code == 404   # no human approval
     agent.autonomy.resolve(alert["id"], "execute", "Confirmed Feodo C2 connection.")
     asyncio.run(agent.process_approved())
     o = client.get("/api/overview").json()
@@ -79,7 +78,11 @@ def test_ai_decides_and_the_analyst_can_cancel_or_roll_back(web, agent):  # noqa
     # cancel a pending action
     other = agent.manager.create("block_ip", {"ip": "45.1.2.8"}, "detected", "auto-detect")
     assert client.post(f"/api/actions/{other['id']}/reject", json={"reason": "fp"}).json()["status"] == "rejected"
-    assert set(admin.ops) <= {"overview", "rollback", "reject"}
+    # the human approval channel: the analyst approves a pending action through the admin API
+    third = agent.manager.create("block_ip", {"ip": "45.1.2.9"}, "detected", "auto-detect")
+    approved = client.post(f"/api/actions/{third['id']}/approve").json()
+    assert approved["status"] == "approved" and "dashboard:test" in approved["approved_by"]
+    assert set(admin.ops) <= {"overview", "rollback", "reject", "approve"}
     assert "analyst:dashboard:test" in {e["actor"] for e in agent.db.audit(limit=50)}
 
 

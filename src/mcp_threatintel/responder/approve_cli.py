@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "mode":
         s = _call(config, "ping")["autonomy"]
         print(f"decision mode: {s['mode']}  (AI may execute: {', '.join(s['allowed_actions'])}; "
-              f"{s['used_last_hour']}/{s['max_per_hour']} used in the last hour)")
+              f"irreversible actions always need a human)")
     elif args.cmd == "report":
         md = _call(config, "report", incident_id=args.incident, hours=args.hours)["markdown"]
         if args.out:

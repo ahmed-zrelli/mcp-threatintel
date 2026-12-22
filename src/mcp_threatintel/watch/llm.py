@@ -121,14 +121,14 @@ def fit(text: str, budget: int) -> str:
     return out[:budget] + "...(shortened to fit the model's context)"
 
 
-def openai_tools(mcp_tools) -> list[dict]:
+def openai_tools(mcp_tools, names: set[str] | frozenset[str] = frozenset(INVESTIGATION_TOOLS)) -> list[dict]:
     return [
         {"type": "function", "function": {
             "name": t.name,
             "description": (t.description or "")[:300],
             "parameters": getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {"type": "object", "properties": {}},
         }}
-        for t in mcp_tools if t.name in INVESTIGATION_TOOLS
+        for t in mcp_tools if t.name in names
     ]
 
 
@@ -147,6 +147,7 @@ async def investigate(mcp, llm_url: str, findings_text: str, *, max_rounds: int 
             resp = await http.post(f"{llm_url.rstrip('/')}/v1/chat/completions", json={
                 "model": "local", "messages": messages, "tools": tools,
                 "tool_choice": "auto", "temperature": 0.2, "max_tokens": 700,
+                "reasoning_effort": "none",   # LM Studio thinks by default; llama-server uses --reasoning-budget 0
             })
             resp.raise_for_status()
             msg = resp.json()["choices"][0]["message"]

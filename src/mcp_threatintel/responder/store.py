@@ -180,6 +180,16 @@ class ResponderDB:
                 ).fetchall()
         return [_action(r) for r in rows]
 
+    def rolled_back_since(self, type_: str, target: str, since: float) -> bool:
+        """Was such an action on this target rolled back at or after ``since`` (epoch seconds)?"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(r.executed_at) FROM actions r JOIN actions a ON a.id = r.rollback_of "
+                "WHERE r.type = 'rollback' AND r.status = 'executed' AND a.type = ? AND a.target = ?",
+                (type_, target)).fetchone()
+        # executed_at is cut to the second: count the whole second as before the rollback.
+        return bool(row and row[0]) and since < datetime.fromisoformat(row[0]).timestamp() + 1
+
     def due_for_expiry(self, now: str) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(

@@ -72,9 +72,8 @@ class ResponderConfig:
     # AI mode: the local model decides and every action it requests is executed (from_env forces it on;
     # the dataclass default only serves unit tests of the approval flow).
     autonomy: bool = False
-    autonomy_actions: tuple = ("block_ip", "sinkhole_domain", "quarantine_file", "kill_process", "lock_user",
-                               "block_feed_c2")
-    autonomy_max_per_hour: int = 20
+    # The AI (and the rules) may execute only REVERSIBLE actions; irreversible
+    # ones (kill_process) always stay pending for a human. There is no hourly cap.
     # Rules act first: high-confidence detections execute their actions at once (actor "rules");
     # what the rules cannot handle is routed to the AI. from_env turns it on (RULES_EXECUTE, default true);
     # the dataclass default only serves unit tests of the approval flow.
@@ -120,9 +119,6 @@ class ResponderConfig:
             detect_interval=max(10, int(os.getenv("AUTO_DETECT_INTERVAL", "30"))),
             alert_aggregate_minutes=max(1, int(os.getenv("ALERT_AGGREGATE_MINUTES", "10"))),
             autonomy=True,   # AI mode only: there is no human-approval mode any more
-            autonomy_actions=tuple(a.strip() for a in os.getenv(
-                "AUTONOMY_ACTIONS", "block_ip,sinkhole_domain,quarantine_file,kill_process,lock_user,block_feed_c2").split(",") if a.strip()),
-            autonomy_max_per_hour=int(os.getenv("AUTONOMY_MAX_PER_HOUR", "20")),
             protected_users=tuple(dict.fromkeys(["root"] + [u.strip() for u in os.getenv(
                 "PROTECTED_USERS", "").split(",") if u.strip()])),
             rules_execute=_bool("RULES_EXECUTE", True),

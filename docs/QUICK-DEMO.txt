@@ -1,0 +1,65 @@
+============================================================
+ mcp-threatintel -- 3-MINUTE DEMO  (all commands, in order)
+============================================================
+Victim (Ubuntu) 192.168.15.129   Attacker (Kali) 192.168.15.132
+Dashboard http://127.0.0.1:3720   Mode: autonomous (auto-block, no approving)
+
+------------------------------------------------------------
+ 0) ONCE, before recording
+------------------------------------------------------------
+On the UBUNTU VM (blocks real + automatic):
+    sudo sed -i 's/^RESPONDER_DRY_RUN=.*/RESPONDER_DRY_RUN=false/;s/^RULES_EXECUTE=.*/RULES_EXECUTE=true/' /etc/threatintel/responder.env
+    sudo systemctl restart threatintel-responder
+
+On the PC (PowerShell) -- LM Studio starts the model (port 8081):
+    cd C:\Users\ahmed\Downloads\mcp\mcp-threatintel
+    powershell -ExecutionPolicy Bypass -File scripts\windows\start-console.ps1 -LMStudio
+Open http://127.0.0.1:3720 , maximize. Start recording. Begin on Overview.
+
+------------------------------------------------------------
+ 1) ATTACK  (on the KALI VM)   ~45 s
+------------------------------------------------------------
+    seq 1 25 | sed 's/^/wrongpass/' > /tmp/wl.txt
+    hydra -l ahmed -P /tmp/wl.txt -t 4 -f ssh://192.168.15.129
+    nmap -sT -p 1-300 --max-retries 1 192.168.15.129
+-> Overview: SSH chart spikes; "SSH brute force" + "Port scan" alerts
+   (source 192.168.15.132). The agent AUTO-BLOCKS it (reversible).
+
+------------------------------------------------------------
+ 2) PROVE IT IS CUT OFF  (on the KALI VM)   ~10 s
+------------------------------------------------------------
+    ping -c 3 192.168.15.129     # blocked = 0 received / 100% loss;  reachable = replies
+-> BLOCKED. Show the Actions tab (block executed) + the Audit log.
+
+------------------------------------------------------------
+ 3) ROLLBACK  (PC) + PROVE REACHABLE (KALI)   ~20 s
+------------------------------------------------------------
+- Actions tab -> Unblock / Rollback the 192.168.15.132 block.
+- On KALI:
+    ping -c 3 192.168.15.129     # blocked = 0 received / 100% loss;  reachable = replies
+  -> REACHABLE (block undone).
+
+------------------------------------------------------------
+ 4) (optional, ~25 s) IRREVERSIBLE STAYS PENDING
+    Do this AFTER the rollback -- while Kali is NOT blocked, or the
+    connection can't form (the block cuts both directions).
+------------------------------------------------------------
+Kali:     nc -lvnp 4444
+Ubuntu:   bash -c 'exec 3<>/dev/tcp/192.168.15.132/4444; sleep 60'
+   (the sleep only holds the connection; after ~30 s the agent reacts --
+    then Ctrl-C both terminals, no need to wait the full 60 s)
+-> One alert proposes TWO actions:
+      block_ip 192.168.15.132   reversible   -> auto-runs
+      kill_process <PID>        irreversible -> PENDING in Approvals (needs you)
+   Point at the Approvals tab: the kill is waiting for a human.
+
+------------------------------------------------------------
+ 5) REPORT  (PC)   ~20 s
+------------------------------------------------------------
+Reports tab -> Generate -> Print (PDF) or Download .md. Stop recording. DONE.
+
+------------------------------------------------------------
+ AFTER
+------------------------------------------------------------
+Actions tab -> Unblock 192.168.15.132 (if still blocked). Close the console windows.
+============================================================

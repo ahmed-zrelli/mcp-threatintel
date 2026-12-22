@@ -48,8 +48,8 @@ scp -i <key> <user>@192.168.21.129:/etc/threatintel/console/* console\
 
 ## 3. Start (each session, by hand)
 
-1. llama-server (as before), WebUI on `http://localhost:8080`.
-2. `powershell -ExecutionPolicy Bypass -File scripts\windows\start-console.ps1`
+1. Model: LM Studio (`-LMStudio` below, port 8081), or llama-server on 8080 (then leave the option out).
+2. `powershell -ExecutionPolicy Bypass -File scripts\windows\start-console.ps1 -LMStudio`
    opens three windows (MCP server, poller, dashboard) and the dashboard in the browser.
    Nothing is installed to start automatically.
 3. WebUI → MCP server `http://127.0.0.1:3707/mcp`, system message from
@@ -71,8 +71,9 @@ The first poller cycle pushes the intel database to the agent (dashboard header:
   (new listening port, account changes, system-file changes, suspicious command lines), a
   refused or failed rule action, an attack that persists. The "AI responder" window on the PC
   runs Qwen on each of them in a fresh conversation; Qwen decides (execute / dismiss / escalate)
-  and **its actions are executed — no human approval** (limits: `AUTONOMY_MAX_PER_HOUR`, the
-  allowlist, protected accounts and processes). If llama-server is off, those alerts wait and
+  and **its reversible actions are executed — no human approval** (the allowlist and protected
+  accounts and processes still apply). **Irreversible actions (`kill_process`) always stay
+  pending for a human**, whoever proposed them. If llama-server is off, those alerts wait and
   are decided as soon as it runs.
 - You can still Cancel a pending action or Rollback an executed one on the dashboard.
 - The AI's report and decision appear on the alert (click it). You can also chat with Qwen in

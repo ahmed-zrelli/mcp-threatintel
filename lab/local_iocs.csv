@@ -10,3 +10,4 @@ f8994855ae7bd42bf3490f416413850bc6d385a6af8f50e2685d2514b2e46f48,hash_sha256,Sce
 c2.threatintel-lab.test,domain,Scenario C - simulated C2 domain
 beacon.threatintel-lab.test,domain,Event test - second simulated C2 domain
 update.threatintel-lab.test,domain,Event test - third simulated C2 domain
+192.168.15.132,ip,Scenario D - attacker Kali VM (lab brute force / port scan)

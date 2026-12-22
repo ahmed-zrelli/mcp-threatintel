@@ -37,6 +37,28 @@ def test_sampler_callback_fires_once_per_new_endpoint(monkeypatch):
     assert len(got) == 1 and got[0]["remote_ip"] == "45.1.2.3"
 
 
+def test_closing_remains_of_a_known_connection_are_not_a_new_one(monkeypatch):
+    """What a block leaves behind walks through the closing states without a process: never reported again.
+    A socket first seen while closing is a beacon shorter than one sample: reported once."""
+    import psutil
+    from types import SimpleNamespace as NS
+
+    got = []
+    s = ConnectionSampler(on_new=got.append)
+
+    def sample(now, status, pid, local_port):
+        conn = NS(raddr=NS(ip="45.1.2.3", port=4444), laddr=NS(port=local_port), status=status, pid=pid)
+        monkeypatch.setattr(psutil, "net_connections", lambda kind: [conn])
+        s.sample(now)
+        return len(got)
+    assert sample(1000, "ESTABLISHED", 4242, 50000) == 1
+    for i, status in enumerate(("FIN_WAIT1", "FIN_WAIT2", "TIME_WAIT", "LAST_ACK", "CLOSING")):
+        assert sample(1100 + 100 * i, status, None, 50000) == 1
+    assert sample(1700, "TIME_WAIT", None, 50001) == 2      # fast beacon, never seen open
+    assert sample(1800, "TIME_WAIT", None, 50001) == 2
+    assert sample(1900, "ESTABLISHED", 4243, 50002) == 3    # a real new connection
+
+
 def test_parse_inotify_events():
     def ev(wd, mask, name):
         raw = name.encode() + b"\0" * (16 - len(name))

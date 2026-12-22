@@ -28,7 +28,7 @@ from .findings import Finding, extract_findings
 from .forensics import Forensics, collect_evidence
 from .scanner import HostScanner
 from .store import ResponderDB
-from .actions import TransitionError
+from .actions import REVERSIBLE, TransitionError
 from .validators import ValidationError
 
 logger = logging.getLogger("threatintel.responder.alerts")
@@ -176,6 +176,10 @@ class AlertEngine:
         unable, out = False, []
         for a in actions:
             if a.get("status") == "pending" and a.get("id") and not a.get("duplicate"):
+                if a["type"] not in REVERSIBLE:   # irreversible (kill_process): only a human may approve
+                    unable = True
+                    out.append(a)
+                    continue
                 try:
                     a = self.manager.approve(a["id"], "rules")
                 except TransitionError:
@@ -234,6 +238,10 @@ class AlertEngine:
             last = datetime.fromisoformat(prev.get("last_seen") or prev["ts"]).timestamp()
             if float(observed) <= last:
                 return None
+        # An observation from before the analyst rolled the response back must not bring it back.
+        if observed and any(self.db.rolled_back_since(tool, str(args[ACTION_PARAM[tool]]), float(observed))
+                            for tool, args in finding.plan):
+            return None
 
         # 1. Exactly the same finding, still being handled: count it, no new alert.
         if prev and self._is_open(prev):

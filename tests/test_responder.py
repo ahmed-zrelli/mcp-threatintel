@@ -601,3 +601,26 @@ def test_alert_engine_records_refused_actions(agent):
     alert = agent.db.list_alerts()[0]
     assert alert["action_ids"] == [] or agent.db.get_action(alert["action_ids"][0])["status"] == "rejected"
     assert "allowlisted" in json.dumps(alert["detail"]) or alert["action_ids"]
+
+
+def test_rollback_is_not_undone_by_an_older_observation(agent):
+    import time
+
+    from mcp_threatintel.responder.alerts import AlertEngine
+
+    conn = {"remote_ip": "45.1.2.3", "remote_port": 443, "pid": None, "process": "curl", "active": False,
+            "ioc_matches": [{"source": "feodo"}], "observed_at": time.time() - 60}
+    eng = AlertEngine(agent.db, agent.manager, FakeScanner({"connections": {"malicious": [conn]}}), rules_execute=True)
+    assert len(eng.tick()) == 1
+    asyncio.run(agent.process_approved())
+    (block,) = agent.db.list_actions("executed")
+    rollback = agent.manager.request_rollback(block["id"], "false positive", "analyst")
+    agent.manager.approve(rollback["id"], "analyst")
+    asyncio.run(agent.process_approved())
+    assert agent.db.get_action(block["id"])["status"] == "rolled_back"
+    # Seen by another PID, after the alert but before the rollback: history, not a new attack.
+    conn.update(pid=4242, observed_at=time.time() - 5)
+    assert eng.tick() == [] and agent.db.list_actions("pending") == []
+    # A connection made after the rollback is a new attack.
+    conn.update(observed_at=time.time() + 5)
+    assert len(eng.tick()) == 1

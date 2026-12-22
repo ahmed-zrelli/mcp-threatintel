@@ -144,7 +144,7 @@ class HostScanner:
         now = time.time()
         seen: dict[tuple, dict] = {}
         for c in psutil.net_connections(kind="inet"):
-            if c.raddr:
+            if c.raddr and not (self.sampler and self.sampler.is_remnant(c)):
                 seen[(c.raddr.ip, c.raddr.port, c.pid)] = {
                     "remote_ip": c.raddr.ip, "remote_port": c.raddr.port,
                     "local_port": c.laddr.port if c.laddr else None, "status": c.status,
